@@ -7,6 +7,41 @@ typedef unsigned long long counter_t;
 
 VALUE rb_cLocalTimer = Qnil;
 
+typedef struct {
+    long ms;
+} gt_sleep_data;
+
+static void *gt_sleep_worker(void *data) {
+    gt_sleep_data *d = (gt_sleep_data *)data;
+    if (!d) return NULL;
+
+    struct timespec req;
+    req.tv_sec = d->ms / 1000;
+    req.tv_nsec = (d->ms % 1000) * 1000000L;
+
+    while (nanosleep(&req, &req) == -1) {
+        if (errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+
+    return NULL;
+}
+
+static VALUE gt_release_gvl_for(VALUE module, VALUE ms_val) {
+    long ms = NUM2LONG(ms_val);
+    if (ms < 0) rb_raise(rb_eArgError, "milliseconds must be >= 0");
+
+    gt_sleep_data data;
+    data.ms = ms;
+
+    rb_thread_call_without_gvl(gt_sleep_worker, &data, RUBY_UBF_IO, NULL);
+
+    return Qtrue;
+}
+
 // Metrics
 static rb_internal_thread_event_hook_t *gt_hook = NULL;
 
@@ -258,6 +293,7 @@ void Init_instrumentation(void) {
     rb_undef_alloc_func(rb_cLocalTimer);
     rb_define_singleton_method(rb_cLocalTimer, "reset", local_timer_m_reset, 0);
     rb_define_singleton_method(rb_cLocalTimer, "monotonic_time", local_timer_m_monotonic_time, 0);
+    rb_define_singleton_method(rb_mNative, "release_gvl_for", gt_release_gvl_for, 1);
 #ifdef HAVE_RB_INTERNAL_THREAD_SPECIFIC_GET
     rb_define_singleton_method(rb_cLocalTimer, "for", local_timer_for, 1);
     rb_define_method(rb_cLocalTimer, "reset", local_timer_reset, 0);
